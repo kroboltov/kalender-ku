@@ -6,6 +6,7 @@ import { TaskItem, HolidayItem } from "./types";
 import CalendarGrid from "./components/CalendarGrid";
 import TaskPanel from "./components/TaskPanel";
 import DriveSyncBar from "./components/DriveSyncBar";
+import PrintCalendarView from "./components/PrintCalendarView";
 import { fetchIndonesianHolidays } from "../lib/holidayHelper";
 import {
   downloadTaskTemplate,
@@ -161,7 +162,6 @@ export default function KalenderKuPage() {
     }
   };
 
-  // Handler CRUD Task
   // Handler CRUD Task (Cegah duplikat di tanggal & judul yang sama)
   const handleAddTask = (newTask: Omit<TaskItem, "id" | "selesai" | "updatedAt">) => {
     const isDuplicate = tasks.some(
@@ -202,7 +202,9 @@ export default function KalenderKuPage() {
     try {
       const imported = await parseTasksFromExcel(file);
       if (imported.length === 0) {
-        alert("Tidak ada baris task yang valid di file Excel tersebut. Pastikan kolom 'Tanggal' dan 'Judul Task' terisi.");
+        alert(
+          "Tidak ada baris task yang valid di file Excel tersebut. Pastikan kolom 'Tanggal' dan 'Judul Task' terisi."
+        );
         return;
       }
 
@@ -231,9 +233,13 @@ export default function KalenderKuPage() {
       }
 
       if (skippedCount > 0 && uniqueNewTasks.length > 0) {
-        alert(`Berhasil mengimpor ${uniqueNewTasks.length} task baru (${skippedCount} task duplikat dilewati). 🎉`);
+        alert(
+          `Berhasil mengimpor ${uniqueNewTasks.length} task baru (${skippedCount} task duplikat dilewati). 🎉`
+        );
       } else if (skippedCount > 0 && uniqueNewTasks.length === 0) {
-        alert(`Semua task (${skippedCount} baris) sudah ada di kalender, tidak ada data baru yang ditambahkan.`);
+        alert(
+          `Semua task (${skippedCount} baris) sudah ada di kalender, tidak ada data baru yang ditambahkan.`
+        );
       } else {
         alert(`Berhasil mengimpor ${uniqueNewTasks.length} task ke kalender! 🎉`);
       }
@@ -269,7 +275,6 @@ export default function KalenderKuPage() {
     setSelectedDate(todayStr);
   };
 
-
   const restoreDriveSession = () => {
     const wasConnected = localStorage.getItem(DRIVE_CONNECTED_KEY) === "true";
     if (!wasConnected) return;
@@ -281,99 +286,143 @@ export default function KalenderKuPage() {
     }
   };
 
+  // Data khusus untuk tampilan Print Kalender bulan aktif
+  const namaBulanPrint = [
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
+    "Desember",
+  ];
+  const monthLabel = `${namaBulanPrint[currentMonth]} ${currentYear}`;
+  const startWeekday = new Date(currentYear, currentMonth, 1).getDay();
+  const totalDaysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+  const monthPrefix = `${currentYear}-${String(currentMonth + 1).padStart(2, "0")}`;
+
+  const daysInMonth = Array.from({ length: totalDaysInMonth }, (_, i) => {
+    const dayNumber = i + 1;
+    const dateObj = new Date(currentYear, currentMonth, dayNumber);
+    const dateStr = `${monthPrefix}-${String(dayNumber).padStart(2, "0")}`;
+    return {
+      dateStr,
+      dayNumber,
+      isSunday: dateObj.getDay() === 0,
+    };
+  });
+
+  const monthlyHolidays = holidays.filter((h) => h.date.startsWith(monthPrefix));
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-800 flex flex-col justify-between">
-      {/* Script Google Identity Services untuk OAuth Google Drive */}
-      <Script
-        src="https://accounts.google.com/gsi/client"
-        strategy="afterInteractive"
-        onLoad={restoreDriveSession}
-      />
+    <>
+      <div className="no-print min-h-screen bg-slate-100 text-slate-800 flex flex-col justify-between">
+        {/* Script Google Identity Services untuk OAuth Google Drive */}
+        <Script
+          src="https://accounts.google.com/gsi/client"
+          strategy="afterInteractive"
+          onLoad={restoreDriveSession}
+        />
 
-      <div>
-        {/* NAVBAR ATAS */}
-        <header className="bg-white border-b border-slate-200/80 px-4 py-3.5 sticky top-0 z-20">
-          <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center text-xl shadow-xs">
-                🗓️
+        <div>
+          {/* NAVBAR ATAS */}
+          <header className="bg-white border-b border-slate-200/80 px-4 py-3.5 sticky top-0 z-20">
+            <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center text-xl shadow-xs">
+                  🗓️
+                </div>
+                <div>
+                  <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 leading-none">
+                    KalenderKu <span className="text-rose-600">ID</span>
+                  </h1>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Kalender Indonesia, Task Harian & Sinkronisasi Google Drive
+                  </p>
+                </div>
               </div>
-              <div>
-                <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 leading-none">
-                  KalenderKu <span className="text-rose-600">ID</span>
-                </h1>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Kalender Indonesia, Task Harian & Sinkronisasi Google Drive
-                </p>
-              </div>
+
+              <DriveSyncBar
+                isConnected={Boolean(driveToken)}
+                syncStatus={syncStatus}
+                lastSyncTime={lastSyncTime}
+                onConnect={handleConnectDrive}
+                onDisconnect={() => {
+                  setDriveToken(null);
+                  setSyncStatus("idle");
+                  localStorage.removeItem(DRIVE_CONNECTED_KEY);
+                  localStorage.removeItem(DRIVE_TOKEN_KEY);
+                }}
+                onManualSync={handleManualSync}
+              />
+            </div>
+          </header>
+
+          {/* LAYOUT UTAMA (GABUNGAN KALENDER BULANAN + PANEL TASK HARIAN) */}
+          <main className="max-w-6xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-7">
+              <CalendarGrid
+                currentMonth={currentMonth}
+                currentYear={currentYear}
+                selectedDate={selectedDate}
+                todayStr={todayStr}
+                tasks={tasks}
+                holidays={holidays}
+                onSelectDate={setSelectedDate}
+                onPrevMonth={handlePrevMonth}
+                onNextMonth={handleNextMonth}
+                onToday={handleToday}
+                onChangeMonthYear={(month, year) => {
+                  setCurrentMonth(month);
+                  setCurrentYear(year);
+                }}
+              />
             </div>
 
-            <DriveSyncBar
-              isConnected={Boolean(driveToken)}
-              syncStatus={syncStatus}
-              lastSyncTime={lastSyncTime}
-              onConnect={handleConnectDrive}
-              onDisconnect={() => {
-                setDriveToken(null);
-                setSyncStatus("idle");
-                localStorage.removeItem(DRIVE_CONNECTED_KEY);
-                localStorage.removeItem(DRIVE_TOKEN_KEY);
-              }}
-              onManualSync={handleManualSync}
-            />
-          </div>
-        </header>
+            <div className="lg:col-span-5">
+              <TaskPanel
+                selectedDate={selectedDate}
+                tasks={tasks}
+                holidays={holidays}
+                onAddTask={handleAddTask}
+                onToggleTask={handleToggleTask}
+                onDeleteTask={handleDeleteTask}
+                onImportExcel={handleImportExcel}
+                onDownloadTemplate={downloadTaskTemplate}
+                onExportExcel={(startDate, endDate) =>
+                  exportTasksToExcel(tasks, startDate, endDate)
+                }
+              />
+            </div>
+          </main>
+        </div>
 
-        {/* LAYOUT UTAMA (GABUNGAN KALENDER BULANAN + PANEL TASK HARIAN) */}
-        <main className="max-w-6xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-7">
-            <CalendarGrid
-              currentMonth={currentMonth}
-              currentYear={currentYear}
-              selectedDate={selectedDate}
-              todayStr={todayStr}
-              tasks={tasks}
-              holidays={holidays}
-              onSelectDate={setSelectedDate}
-              onPrevMonth={handlePrevMonth}
-              onNextMonth={handleNextMonth}
-              onToday={handleToday}
-              onChangeMonthYear={(month, year) => {
-                setCurrentMonth(month);
-                setCurrentYear(year);
-              }}
-            />
-          </div>
-
-          <div className="lg:col-span-5">
-            <TaskPanel
-              selectedDate={selectedDate}
-              tasks={tasks}
-              holidays={holidays}
-              onAddTask={handleAddTask}
-              onToggleTask={handleToggleTask}
-              onDeleteTask={handleDeleteTask}
-              onImportExcel={handleImportExcel}
-              onDownloadTemplate={downloadTaskTemplate}
-              onExportExcel={(startDate, endDate) => exportTasksToExcel(tasks, startDate, endDate)}
-            />
-          </div>
-        </main>
+        {/* FOOTER COPYRIGHT */}
+        <footer className="max-w-6xl mx-auto px-4 py-6 text-center text-xs text-slate-400">
+          © 2026 <strong>KalenderKu ID</strong> • Dibuat oleh{" "}
+          <a
+            href="https://teo-notes.vercel.app"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-rose-600 hover:underline font-medium"
+          >
+            Teodorus Andryan
+          </a>
+        </footer>
       </div>
 
-      {/* FOOTER COPYRIGHT */}
-      <footer className="max-w-6xl mx-auto px-4 py-6 text-center text-xs text-slate-400">
-        © 2026 <strong>KalenderKu ID</strong> • Dibuat oleh{" "}
-        <a
-          href="https://teo-notes.vercel.app"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-rose-600 hover:underline font-medium"
-        >
-          Teodorus Andryan
-        </a>
-      </footer>
-    </div>
+      {/* TAMPILAN KHUSUS KERTAS PRINT (muncul otomatis saat window.print() dipanggil) */}
+      <PrintCalendarView
+        monthLabel={monthLabel}
+        daysInMonth={daysInMonth}
+        startWeekday={startWeekday}
+        holidays={monthlyHolidays}
+      />
+    </>
   );
 }
