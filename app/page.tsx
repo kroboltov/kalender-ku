@@ -339,6 +339,10 @@ export default function KalenderKuPage() {
               onPrevMonth={handlePrevMonth}
               onNextMonth={handleNextMonth}
               onToday={handleToday}
+              onChangeMonthYear={(month, year) => {
+                setCurrentMonth(month);
+                setCurrentYear(year);
+              }}
             />
           </div>
 

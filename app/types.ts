@@ -10,7 +10,8 @@ export interface TaskItem {
 }
 
 export interface HolidayItem {
-  date: string; // Format YYYY-MM-DD
+  date: string;
   name: string;
   isNational: boolean;
+  isJointLeave?: boolean;
 }

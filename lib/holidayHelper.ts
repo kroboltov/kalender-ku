@@ -1,67 +1,112 @@
 import { HolidayItem } from "../app/types";
 
-// Cadangan data hari libur nasional & cuti bersama Indonesia (jika offline / API gangguan)
 const FALLBACK_HOLIDAYS: HolidayItem[] = [
   { date: "2026-01-01", name: "Tahun Baru 2026 Masehi", isNational: true },
-  { date: "2026-01-16", name: "Isra Mikraj Nabi Muhammad SAW", isNational: true },
-  { date: "2026-02-17", name: "Tahun Baru Imlek 2577 Kongzili", isNational: true },
-  { date: "2026-03-19", name: "Hari Suci Nyepi Tahun Baru Saka 1948", isNational: true },
-  { date: "2026-03-20", name: "Hari Raya Idul Fitri 1447 Hijriah", isNational: true },
-  { date: "2026-03-21", name: "Hari Raya Idul Fitri 1447 Hijriah", isNational: true },
-  { date: "2026-04-03", name: "Wafat Yesus Kristus", isNational: true },
-  { date: "2026-05-01", name: "Hari Buruh Internasional", isNational: true },
-  { date: "2026-05-14", name: "Kenaikan Yesus Kristus", isNational: true },
-  { date: "2026-05-27", name: "Hari Raya Idul Adha 1447 Hijriah", isNational: true },
-  { date: "2026-05-31", name: "Hari Raya Waisak 2570 BE", isNational: true },
-  { date: "2026-06-01", name: "Hari Lahir Pancasila", isNational: true },
-  { date: "2026-06-16", name: "Tahun Baru Islam 1448 Hijriah", isNational: true },
-  { date: "2026-08-17", name: "Hari Kemerdekaan RI", isNational: true },
-  { date: "2026-08-25", name: "Maulid Nabi Muhammad SAW", isNational: true },
+  { date: "2026-08-17", name: "Hari Kemerdekaan Republik Indonesia", isNational: true },
   { date: "2026-12-25", name: "Hari Raya Natal", isNational: true },
-  // --- TAHUN 2027 ---
   { date: "2027-01-01", name: "Tahun Baru 2027 Masehi", isNational: true },
-  { date: "2027-01-05", name: "Isra Mikraj Nabi Muhammad SAW", isNational: true },
-  { date: "2027-02-06", name: "Tahun Baru Imlek 2578 Kongzili", isNational: true },
-  { date: "2027-03-08", name: "Hari Suci Nyepi Tahun Baru Saka 1949", isNational: true },
-  { date: "2027-03-10", name: "Hari Raya Idul Fitri 1448 Hijriah", isNational: true },
-  { date: "2027-03-11", name: "Hari Raya Idul Fitri 1448 Hijriah", isNational: true },
-  { date: "2027-03-26", name: "Wafat Yesus Kristus", isNational: true },
-  { date: "2027-05-01", name: "Hari Buruh Internasional", isNational: true },
-  { date: "2027-05-06", name: "Kenaikan Yesus Kristus", isNational: true },
-  { date: "2027-05-17", name: "Hari Raya Idul Adha 1448 Hijriah", isNational: true },
-  { date: "2027-05-20", name: "Hari Raya Waisak 2571 BE", isNational: true },
-  { date: "2027-06-01", name: "Hari Lahir Pancasila", isNational: true },
-  { date: "2027-06-06", name: "Tahun Baru Islam 1449 Hijriah", isNational: true },
-  { date: "2027-08-14", name: "Maulid Nabi Muhammad SAW", isNational: true },
-  { date: "2027-08-17", name: "Hari Kemerdekaan RI", isNational: true },
+  { date: "2027-08-17", name: "Hari Kemerdekaan Republik Indonesia", isNational: true },
   { date: "2027-12-25", name: "Hari Raya Natal", isNational: true },
 ];
 
-export async function fetchIndonesianHolidays(year: number): Promise<HolidayItem[]> {
-  try {
-    const res = await fetch(`https://api-harilibur.vercel.app/api?year=${year}`);
-    if (!res.ok) throw new Error("Gagal memuat API hari libur");
-    const data = await res.json();
+function normalizeDateStr(rawDate: unknown): string | null {
+  if (!rawDate) return null;
+  const str = String(rawDate).trim();
+  const match = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (!match) return null;
+  const yyyy = match[1];
+  const mm = match[2].padStart(2, "0");
+  const dd = match[3].padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
 
-    if (Array.isArray(data) && data.length > 0) {
-      return data.map((item: any) => {
-        // Normalisasi format tanggal ke YYYY-MM-DD (misal 2026-1-1 -> 2026-01-01)
-        const parts = String(item.holiday_date).split("-");
-        const formattedDate =
-          parts.length === 3
-            ? `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`
-            : item.holiday_date;
-
-        return {
-          date: formattedDate,
-          name: item.holiday_name,
-          isNational: Boolean(item.is_national_holiday),
-        };
-      });
-    }
-  } catch (err) {
-    console.warn("Menggunakan data cadangan hari libur lokal:", err);
+function extractItemsArray(json: unknown): any[] {
+  if (Array.isArray(json)) return json;
+  if (json && typeof json === "object") {
+    const obj = json as Record<string, unknown>;
+    if (Array.isArray(obj.data)) return obj.data;
+    if (Array.isArray(obj.holidays)) return obj.holidays;
+    if (Array.isArray(obj.results)) return obj.results;
   }
+  return [];
+}
 
-  return FALLBACK_HOLIDAYS.filter((h) => h.date.startsWith(String(year)));
+function mapRawHolidays(rawItems: any[]): HolidayItem[] {
+  return rawItems
+    .map((item) => {
+      const date = normalizeDateStr(
+        item?.date ?? item?.holiday_date ?? item?.tanggal ?? item?.start_date
+      );
+      const name = String(
+        item?.name ?? item?.holiday_name ?? item?.keterangan ?? item?.title ?? item?.summary ?? ""
+      ).trim();
+
+      if (!date || !name) return null;
+
+      const typeValue = String(item?.type ?? "").toLowerCase().trim();
+      const lowerName = name.toLowerCase();
+
+      const isJointLeave =
+        typeValue === "leave" ||
+        typeValue === "joint_leave" ||
+        typeValue === "cuti_bersama" ||
+        Boolean(item?.is_cuti_bersama) ||
+        Boolean(item?.isJointLeave) ||
+        lowerName.includes("cuti bersama");
+
+      const isNational =
+        !isJointLeave &&
+        (typeValue === "holiday" ||
+          (typeof item?.isNational === "boolean"
+            ? item.isNational
+            : typeof item?.is_national === "boolean"
+            ? item.is_national
+            : true));
+
+      return { date, name, isNational, isJointLeave };
+    })
+    .filter((x): x is HolidayItem => x !== null);
+}
+
+export async function fetchIndonesianHolidays(year: number): Promise<HolidayItem[]> {
+  const localForYear = FALLBACK_HOLIDAYS.filter((h) => h.date.startsWith(`${year}-`));
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 6000);
+
+    // Ambil semua 12 bulan untuk tahun terpilih dari tanggalmerah.upset.dev
+    const months = Array.from({ length: 12 }, (_, idx) => idx + 1);
+    const responses = await Promise.all(
+      months.map(async (m) => {
+        const res = await fetch(
+          `https://tanggalmerah.upset.dev/api/holidays?year=${year}&month=${m}`,
+          {
+            signal: controller.signal,
+            cache: "no-store",
+          }
+        );
+        if (!res.ok) return [];
+        const json = await res.json();
+        return mapRawHolidays(extractItemsArray(json));
+      })
+    );
+
+    clearTimeout(timeoutId);
+
+    const combined = responses.flat();
+    // Deduplikasi berdasarkan tanggal + nama libur
+    const uniqueMap = new Map<string, HolidayItem>();
+    for (const item of combined) {
+      uniqueMap.set(`${item.date}|${item.name.toLowerCase()}`, item);
+    }
+
+    const result = Array.from(uniqueMap.values()).sort((a, b) =>
+      a.date.localeCompare(b.date)
+    );
+
+    return result.length > 0 ? result : localForYear;
+  } catch {
+    return localForYear;
+  }
 }

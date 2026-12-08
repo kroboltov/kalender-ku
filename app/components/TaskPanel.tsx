@@ -120,8 +120,27 @@ export default function TaskPanel({
             {selectedDate}
           </h2>
           {holidayToday && (
-            <p className="text-xs font-semibold text-rose-600 mt-0.5">🇮🇩 {holidayToday.name}</p>
-          )}
+          <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+            {holidayToday.isJointLeave ? (
+              <>
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 inline-block" />
+                  Cuti Bersama
+                </span>
+                <span className="text-xs font-bold text-slate-700">
+                  {holidayToday.name.replace(/^cuti bersama\s*/i, "")}
+                </span>
+              </>
+            ) : (
+              <p className="text-xs font-bold text-rose-600 flex items-center gap-1.5">
+                <span className="text-[10px] font-black bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded">
+                  ID
+                </span>
+                <span>{holidayToday.name}</span>
+              </p>
+            )}
+            </div>
+            )}
         </div>
 
         <button

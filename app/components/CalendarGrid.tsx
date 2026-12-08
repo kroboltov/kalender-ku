@@ -14,6 +14,7 @@ interface CalendarGridProps {
   onPrevMonth: () => void;
   onNextMonth: () => void;
   onToday: () => void;
+  onChangeMonthYear?: (month: number, year: number) => void;
 }
 
 const NAMA_BULAN = [
@@ -22,6 +23,8 @@ const NAMA_BULAN = [
 ];
 
 const NAMA_HARI = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+
+const TAHUN_OPTIONS = [2024, 2025, 2026, 2027, 2028, 2029, 2030];
 
 export default function CalendarGrid({
   currentMonth,
@@ -34,11 +37,11 @@ export default function CalendarGrid({
   onPrevMonth,
   onNextMonth,
   onToday,
+  onChangeMonthYear,
 }: CalendarGridProps) {
   const firstDayOfMonth = new Date(currentYear, currentMonth, 1).getDay();
   const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
 
-  // Susun sel kalender (kosong di awal + tanggal 1..daysInMonth)
   const cells: (number | null)[] = [];
   for (let i = 0; i < firstDayOfMonth; i++) cells.push(null);
   for (let d = 1; d <= daysInMonth; d++) cells.push(d);
@@ -49,19 +52,68 @@ export default function CalendarGrid({
     return `${currentYear}-${mm}-${dd}`;
   };
 
-  // Filter daftar libur pada bulan yang sedang dibuka untuk legenda di bawah kalender
   const monthPrefix = `${currentYear}-${String(currentMonth + 1).padStart(2, "0")}`;
   const monthlyHolidays = holidays.filter((h) => h.date.startsWith(monthPrefix));
+
+  const handleMonthSelect = (newMonth: number) => {
+    if (onChangeMonthYear) {
+      onChangeMonthYear(newMonth, currentYear);
+      return;
+    }
+    const diff = newMonth - currentMonth;
+    if (diff > 0) {
+      for (let i = 0; i < diff; i++) onNextMonth();
+    } else if (diff < 0) {
+      for (let i = 0; i < Math.abs(diff); i++) onPrevMonth();
+    }
+  };
+
+  const handleYearSelect = (newYear: number) => {
+    if (onChangeMonthYear) {
+      onChangeMonthYear(currentMonth, newYear);
+      return;
+    }
+    const monthDiff = (newYear - currentYear) * 12;
+    if (monthDiff > 0) {
+      for (let i = 0; i < monthDiff; i++) onNextMonth();
+    } else if (monthDiff < 0) {
+      for (let i = 0; i < Math.abs(monthDiff); i++) onPrevMonth();
+    }
+  };
 
   return (
     <div className="bg-white p-5 sm:p-6 rounded-3xl shadow-sm border border-slate-200/80 space-y-4">
       {/* HEADER NAVIGASI BULAN */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-xl sm:text-2xl font-extrabold text-slate-800">
-            {NAMA_BULAN[currentMonth]} {currentYear}
-          </h2>
-          <p className="text-xs text-slate-400">Klik tanggal untuk melihat atau menambah task</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={currentMonth}
+              onChange={(e) => handleMonthSelect(Number(e.target.value))}
+              aria-label="Pilih Bulan"
+              className="text-xl sm:text-2xl font-extrabold text-slate-800 bg-transparent hover:bg-slate-50 rounded-xl px-2 py-1 border border-transparent hover:border-slate-200 focus:outline-none focus:border-rose-500 cursor-pointer"
+            >
+              {NAMA_BULAN.map((nama, idx) => (
+                <option key={nama} value={idx} className="text-sm font-bold">
+                  {nama}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={currentYear}
+              onChange={(e) => handleYearSelect(Number(e.target.value))}
+              aria-label="Pilih Tahun"
+              className="text-xl sm:text-2xl font-extrabold text-slate-800 bg-transparent hover:bg-slate-50 rounded-xl px-2 py-1 border border-transparent hover:border-slate-200 focus:outline-none focus:border-rose-500 cursor-pointer"
+            >
+              {TAHUN_OPTIONS.map((thn) => (
+                <option key={thn} value={thn} className="text-sm font-bold">
+                  {thn}
+                </option>
+              ))}
+            </select>
+          </div>
+          <p className="text-xs text-slate-400 px-2">Klik tanggal untuk melihat atau menambah task</p>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -116,6 +168,7 @@ export default function CalendarGrid({
           const dayOfWeek = new Date(currentYear, currentMonth, day).getDay();
           const holiday = holidays.find((h) => h.date === dateStr);
           const isSunday = dayOfWeek === 0;
+          const isJointLeave = Boolean(holiday?.isJointLeave);
           const isRedDate = isSunday || Boolean(holiday?.isNational);
 
           const dayTasks = tasks.filter((t) => t.tanggal === dateStr);
@@ -130,13 +183,17 @@ export default function CalendarGrid({
               key={dateStr}
               type="button"
               onClick={() => onSelectDate(dateStr)}
-              title={holiday ? holiday.name : undefined}
+              title={
+                holiday
+                  ? `${holiday.name}${isJointLeave ? " (Cuti Bersama)" : ""}`
+                  : undefined
+              }
               className={`h-14 sm:h-16 p-1.5 rounded-2xl border text-left flex flex-col justify-between transition-all cursor-pointer relative ${
                 isSelected
                   ? "bg-rose-600 text-white border-rose-600 shadow-md scale-[1.03]"
                   : isToday
                   ? "bg-amber-50 border-amber-400 text-slate-900"
-                  : holiday
+                  : isRedDate
                   ? "bg-rose-50/70 border-rose-200 hover:border-rose-400"
                   : "bg-white border-slate-100 hover:border-slate-300 hover:bg-slate-50"
               }`}
@@ -182,6 +239,14 @@ export default function CalendarGrid({
                   )}
                 </div>
               )}
+
+              {/* Lingkaran merah kecil di kanan bawah khusus Cuti Bersama */}
+              {isJointLeave && (
+                <span
+                  className="w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white absolute bottom-1.5 right-1.5"
+                  title={`Cuti Bersama: ${holiday?.name || ""}`}
+                />
+              )}
             </button>
           );
         })}
@@ -199,9 +264,21 @@ export default function CalendarGrid({
             {monthlyHolidays.map((h, i) => (
               <span
                 key={`${h.date}-${i}`}
-                className="text-[11px] bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-1 rounded-lg font-medium"
+                className={`text-[11px] border px-2.5 py-1 rounded-lg font-medium inline-flex items-center gap-1.5 ${
+                  h.isJointLeave
+                    ? "bg-white text-slate-700 border-slate-200"
+                    : "bg-rose-50 text-rose-700 border-rose-200"
+                }`}
               >
+                {h.isJointLeave && (
+                  <span className="w-2 h-2 rounded-full bg-rose-500 inline-block shrink-0" />
+                )}
                 <strong>{h.date.slice(8, 10)}:</strong> {h.name}
+                {h.isJointLeave && (
+                  <span className="text-[10px] font-bold uppercase px-1.5 py-0.2 rounded bg-rose-50 text-rose-600 border border-rose-200">
+                    Cuti Bersama
+                  </span>
+                )}
               </span>
             ))}
           </div>
