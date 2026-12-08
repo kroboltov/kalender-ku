@@ -32,29 +32,28 @@ function extractItemsArray(json: unknown): any[] {
 }
 
 function mapRawHolidays(rawItems: any[]): HolidayItem[] {
+  if (!Array.isArray(rawItems)) return [];
+
   return rawItems
-    .map((item) => {
-      const date = normalizeDateStr(
-        item?.date ?? item?.holiday_date ?? item?.tanggal ?? item?.start_date
-      );
-      const name = String(
-        item?.name ?? item?.holiday_name ?? item?.keterangan ?? item?.title ?? item?.summary ?? ""
-      ).trim();
+    .map((item): HolidayItem | null => {
+      const date = String(item?.date ?? "").trim();
+      const name = String(item?.name ?? item?.title ?? "").trim();
 
       if (!date || !name) return null;
 
       const typeValue = String(item?.type ?? "").toLowerCase().trim();
       const lowerName = name.toLowerCase();
 
-      const isJointLeave =
+      const isJointLeave: boolean = Boolean(
         typeValue === "leave" ||
-        typeValue === "joint_leave" ||
-        typeValue === "cuti_bersama" ||
-        Boolean(item?.is_cuti_bersama) ||
-        Boolean(item?.isJointLeave) ||
-        lowerName.includes("cuti bersama");
+          typeValue === "joint_leave" ||
+          typeValue === "cuti_bersama" ||
+          item?.is_cuti_bersama ||
+          item?.isJointLeave ||
+          lowerName.includes("cuti bersama")
+      );
 
-      const isNational =
+      const isNational: boolean =
         !isJointLeave &&
         (typeValue === "holiday" ||
           (typeof item?.isNational === "boolean"
@@ -63,9 +62,14 @@ function mapRawHolidays(rawItems: any[]): HolidayItem[] {
             ? item.is_national
             : true));
 
-      return { date, name, isNational, isJointLeave };
+      return {
+        date,
+        name,
+        isNational,
+        isJointLeave,
+      };
     })
-    .filter((x): x is HolidayItem => x !== null);
+    .filter((item): item is HolidayItem => item !== null);
 }
 
 export async function fetchIndonesianHolidays(year: number): Promise<HolidayItem[]> {
