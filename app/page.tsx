@@ -1,69 +1,375 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import React, { useState, useEffect, useRef } from "react";
+import Script from "next/script";
+import { TaskItem, HolidayItem } from "./types";
+import CalendarGrid from "./components/CalendarGrid";
+import TaskPanel from "./components/TaskPanel";
+import DriveSyncBar from "./components/DriveSyncBar";
+import { fetchIndonesianHolidays } from "../lib/holidayHelper";
+import {
+  downloadTaskTemplate,
+  parseTasksFromExcel,
+  exportTasksToExcel,
+} from "../lib/excelHelper";
+import {
+  requestGoogleDriveToken,
+  loadTasksFromDrive,
+  saveTasksToDrive,
+} from "../lib/googleDriveSync";
+
+const STORAGE_KEY = "kalender_indonesia_tasks_v1";
+const DRIVE_CONNECTED_KEY = "kalender_drive_connected_v1";
+const DRIVE_TOKEN_KEY = "kalender_drive_token_v1";
+const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
+
+export default function KalenderKuPage() {
+  // State Tanggal (diinisialisasi di useEffect agar bebas peringatan SSR/Turbopack)
+  const [todayStr, setTodayStr] = useState<string>("2026-12-08");
+  const [selectedDate, setSelectedDate] = useState<string>("2026-12-08");
+  const [currentMonth, setCurrentMonth] = useState<number>(11);
+  const [currentYear, setCurrentYear] = useState<number>(2026);
+
+  // State Data Task & Libur Nasional
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [holidays, setHolidays] = useState<HolidayItem[]>([]);
+  const [isLoaded, setIsLoaded] = useState<boolean>(false);
+
+  // State Google Drive Auto-Sync
+  const [driveToken, setDriveToken] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "synced" | "error">("idle");
+  const [lastSyncTime, setLastSyncTime] = useState<string>("");
+  const isInitialDriveLoad = useRef<boolean>(false);
+
+  // 1. Set tanggal hari ini & muat data lokal saat pertama dibuka
+  useEffect(() => {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, "0");
+    const dd = String(now.getDate()).padStart(2, "0");
+    const formattedToday = `${yyyy}-${mm}-${dd}`;
+
+    setTodayStr(formattedToday);
+    setSelectedDate(formattedToday);
+    setCurrentMonth(now.getMonth());
+    setCurrentYear(yyyy);
+
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      try {
+        setTasks(JSON.parse(saved));
+      } catch {
+        setTasks([]);
+      }
+    }
+    setIsLoaded(true);
+  }, []);
+
+  // 2. Ambil data Hari Libur Nasional Indonesia setiap kali tahun berganti
+  useEffect(() => {
+    fetchIndonesianHolidays(currentYear).then((list) => setHolidays(list));
+  }, [currentYear]);
+
+  // 3. Simpan otomatis ke localStorage & Google Drive (jika terhubung) setiap ada perubahan task
+  useEffect(() => {
+    if (!isLoaded) return;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+
+    if (!driveToken) return;
+    if (isInitialDriveLoad.current) {
+      isInitialDriveLoad.current = false;
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      try {
+        setSyncStatus("syncing");
+        await saveTasksToDrive(driveToken, tasks);
+        setSyncStatus("synced");
+        const now = new Date();
+        setLastSyncTime(
+          `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`
+        );
+      } catch {
+        setSyncStatus("error");
+      }
+    }, 800);
+
+    return () => clearTimeout(timer);
+  }, [tasks, isLoaded, driveToken]);
+
+  // Handler Koneksi Google Drive
+  const handleConnectDrive = async () => {
+    if (!GOOGLE_CLIENT_ID) {
+      alert(
+        "NEXT_PUBLIC_GOOGLE_CLIENT_ID belum dipasang di file .env.local. Ikuti panduan setup Google Cloud Console terlebih dahulu."
+      );
+      return;
+    }
+
+    try {
+      setSyncStatus("syncing");
+      const token = await requestGoogleDriveToken(GOOGLE_CLIENT_ID);
+      setDriveToken(token);
+      localStorage.setItem(DRIVE_CONNECTED_KEY, "true");
+      localStorage.setItem(DRIVE_TOKEN_KEY, token);
+
+      // Cek apakah sudah ada data di Google Drive
+      const remoteTasks = await loadTasksFromDrive(token);
+      if (remoteTasks && remoteTasks.length > 0) {
+        // Gabungkan data lokal & Drive berdasarkan ID unik (ambil yang terbaru)
+        const mergedMap = new Map<string, TaskItem>();
+        [...tasks, ...remoteTasks].forEach((item) => {
+          const existing = mergedMap.get(item.id);
+          if (!existing || item.updatedAt >= existing.updatedAt) {
+            mergedMap.set(item.id, item);
+          }
+        });
+        const mergedList = Array.from(mergedMap.values());
+        isInitialDriveLoad.current = true;
+        setTasks(mergedList);
+        await saveTasksToDrive(token, mergedList);
+      } else if (tasks.length > 0) {
+        // Unggah data lokal pertama kali ke Drive
+        await saveTasksToDrive(token, tasks);
+      }
+
+      setSyncStatus("synced");
+      const now = new Date();
+      setLastSyncTime(
+        `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`
+      );
+    } catch (err: any) {
+      console.error(err);
+      setSyncStatus("error");
+      alert(`Gagal menghubungkan Google Drive: ${err.message || "Coba lagi"}`);
+    }
+  };
+
+  const handleManualSync = async () => {
+    if (!driveToken) return;
+    try {
+      setSyncStatus("syncing");
+      await saveTasksToDrive(driveToken, tasks);
+      setSyncStatus("synced");
+      const now = new Date();
+      setLastSyncTime(
+        `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`
+      );
+    } catch {
+      setSyncStatus("error");
+    }
+  };
+
+  // Handler CRUD Task
+  // Handler CRUD Task (Cegah duplikat di tanggal & judul yang sama)
+  const handleAddTask = (newTask: Omit<TaskItem, "id" | "selesai" | "updatedAt">) => {
+    const isDuplicate = tasks.some(
+      (t) =>
+        t.tanggal === newTask.tanggal &&
+        t.judul.trim().toLowerCase() === newTask.judul.trim().toLowerCase() &&
+        (t.jam || "") === (newTask.jam || "")
+    );
+
+    if (isDuplicate) {
+      alert(`Task "${newTask.judul}" sudah ada di tanggal ${newTask.tanggal}!`);
+      return;
+    }
+
+    const item: TaskItem = {
+      ...newTask,
+      id: `task-${Date.now()}`,
+      selesai: false,
+      updatedAt: Date.now(),
+    };
+    setTasks((prev) => [...prev, item]);
+  };
+
+  const handleToggleTask = (id: string) => {
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === id ? { ...t, selesai: !t.selesai, updatedAt: Date.now() } : t
+      )
+    );
+  };
+
+  const handleDeleteTask = (id: string) => {
+    setTasks((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  // Handler Import Excel (Filter otomatis task yang sudah ada / duplikat di file Excel)
+  const handleImportExcel = async (file: File) => {
+    try {
+      const imported = await parseTasksFromExcel(file);
+      if (imported.length === 0) {
+        alert("Tidak ada baris task yang valid di file Excel tersebut. Pastikan kolom 'Tanggal' dan 'Judul Task' terisi.");
+        return;
+      }
+
+      const uniqueNewTasks: TaskItem[] = [];
+      let skippedCount = 0;
+
+      // Buat kunci unik dari task yang sudah ada di kalender
+      const existingKeys = new Set(
+        tasks.map(
+          (t) => `${t.tanggal}|${t.judul.trim().toLowerCase()}|${(t.jam || "").trim()}`
+        )
+      );
+
+      imported.forEach((item) => {
+        const key = `${item.tanggal}|${item.judul.trim().toLowerCase()}|${(item.jam || "").trim()}`;
+        if (existingKeys.has(key)) {
+          skippedCount++;
+        } else {
+          existingKeys.add(key);
+          uniqueNewTasks.push(item);
+        }
+      });
+
+      if (uniqueNewTasks.length > 0) {
+        setTasks((prev) => [...prev, ...uniqueNewTasks]);
+      }
+
+      if (skippedCount > 0 && uniqueNewTasks.length > 0) {
+        alert(`Berhasil mengimpor ${uniqueNewTasks.length} task baru (${skippedCount} task duplikat dilewati). 🎉`);
+      } else if (skippedCount > 0 && uniqueNewTasks.length === 0) {
+        alert(`Semua task (${skippedCount} baris) sudah ada di kalender, tidak ada data baru yang ditambahkan.`);
+      } else {
+        alert(`Berhasil mengimpor ${uniqueNewTasks.length} task ke kalender! 🎉`);
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Gagal membaca file Excel. Pastikan format file berupa .xlsx atau .xls.");
+    }
+  };
+
+  // Navigasi Bulan
+  const handlePrevMonth = () => {
+    if (currentMonth === 0) {
+      setCurrentMonth(11);
+      setCurrentYear((y) => y - 1);
+    } else {
+      setCurrentMonth((m) => m - 1);
+    }
+  };
+
+  const handleNextMonth = () => {
+    if (currentMonth === 11) {
+      setCurrentMonth(0);
+      setCurrentYear((y) => y + 1);
+    } else {
+      setCurrentMonth((m) => m + 1);
+    }
+  };
+
+  const handleToday = () => {
+    const [yyyy, mm] = todayStr.split("-");
+    setCurrentYear(Number(yyyy));
+    setCurrentMonth(Number(mm) - 1);
+    setSelectedDate(todayStr);
+  };
+
+
+  const restoreDriveSession = () => {
+    const wasConnected = localStorage.getItem(DRIVE_CONNECTED_KEY) === "true";
+    if (!wasConnected) return;
+
+    const cachedToken = localStorage.getItem(DRIVE_TOKEN_KEY);
+    if (cachedToken) {
+      setDriveToken(cachedToken);
+      setSyncStatus("synced");
+    }
+  };
+
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+    <div className="min-h-screen bg-slate-100 text-slate-800 flex flex-col justify-between">
+      {/* Script Google Identity Services untuk OAuth Google Drive */}
+      <Script
+        src="https://accounts.google.com/gsi/client"
+        strategy="afterInteractive"
+        onLoad={restoreDriveSession}
+      />
+
+      <div>
+        {/* NAVBAR ATAS */}
+        <header className="bg-white border-b border-slate-200/80 px-4 py-3.5 sticky top-0 z-20">
+          <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center text-xl shadow-xs">
+                🗓️
+              </div>
+              <div>
+                <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 leading-none">
+                  KalenderKu <span className="text-rose-600">ID</span>
+                </h1>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Kalender Indonesia, Task Harian & Sinkronisasi Drive
+                </p>
+              </div>
+            </div>
+
+            <DriveSyncBar
+              isConnected={Boolean(driveToken)}
+              syncStatus={syncStatus}
+              lastSyncTime={lastSyncTime}
+              onConnect={handleConnectDrive}
+              onDisconnect={() => {
+                setDriveToken(null);
+                setSyncStatus("idle");
+                localStorage.removeItem(DRIVE_CONNECTED_KEY);
+                localStorage.removeItem(DRIVE_TOKEN_KEY);
+              }}
+              onManualSync={handleManualSync}
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+          </div>
+        </header>
+
+        {/* LAYOUT UTAMA (GABUNGAN KALENDER BULANAN + PANEL TASK HARIAN) */}
+        <main className="max-w-6xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-7">
+            <CalendarGrid
+              currentMonth={currentMonth}
+              currentYear={currentYear}
+              selectedDate={selectedDate}
+              todayStr={todayStr}
+              tasks={tasks}
+              holidays={holidays}
+              onSelectDate={setSelectedDate}
+              onPrevMonth={handlePrevMonth}
+              onNextMonth={handleNextMonth}
+              onToday={handleToday}
+            />
+          </div>
+
+          <div className="lg:col-span-5">
+            <TaskPanel
+              selectedDate={selectedDate}
+              tasks={tasks}
+              holidays={holidays}
+              onAddTask={handleAddTask}
+              onToggleTask={handleToggleTask}
+              onDeleteTask={handleDeleteTask}
+              onImportExcel={handleImportExcel}
+              onDownloadTemplate={downloadTaskTemplate}
+              onExportExcel={(startDate, endDate) => exportTasksToExcel(tasks, startDate, endDate)}
+            />
+          </div>
+        </main>
+      </div>
+
+      {/* FOOTER COPYRIGHT */}
+      <footer className="max-w-6xl mx-auto px-4 py-6 text-center text-xs text-slate-400">
+        © 2026 <strong>KalenderKu ID</strong> • Dibuat oleh{" "}
+        <a
+          href="https://teo-notes.vercel.app"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-rose-600 hover:underline font-medium"
+        >
+          Teodorus Andryan
+        </a>
+      </footer>
     </div>
   );
 }
