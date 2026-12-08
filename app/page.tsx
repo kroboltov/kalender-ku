@@ -304,7 +304,7 @@ export default function KalenderKuPage() {
                   KalenderKu <span className="text-rose-600">ID</span>
                 </h1>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  Kalender Indonesia, Task Harian & Sinkronisasi Drive
+                  Kalender Indonesia, Task Harian & Sinkronisasi Google Drive
                 </p>
               </div>
             </div>
