@@ -17,11 +17,15 @@ import {
   requestGoogleDriveToken,
   loadTasksFromDrive,
   saveTasksToDrive,
+  fetchGoogleUserInfo,
+  GoogleAccountInfo,
 } from "../lib/googleDriveSync";
 
 const STORAGE_KEY = "kalender_indonesia_tasks_v1";
 const DRIVE_CONNECTED_KEY = "kalender_drive_connected_v1";
 const DRIVE_TOKEN_KEY = "kalender_drive_token_v1";
+const DRIVE_USER_KEY = "kalender_drive_user_v1";
+
 const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
 
 export default function KalenderKuPage() {
@@ -30,10 +34,12 @@ export default function KalenderKuPage() {
   const [selectedDate, setSelectedDate] = useState<string>("2026-12-08");
   const [currentMonth, setCurrentMonth] = useState<number>(11);
   const [currentYear, setCurrentYear] = useState<number>(2026);
+  const [driveAccount, setDriveAccount] = useState<GoogleAccountInfo | null>(null);
 
   // State Data Task & Libur Nasional
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [holidays, setHolidays] = useState<HolidayItem[]>([]);
+  const [includePrintTasks, setIncludePrintTasks] = useState<boolean>(true);
   const [isLoaded, setIsLoaded] = useState<boolean>(false);
 
   // State Google Drive Auto-Sync
@@ -114,6 +120,11 @@ export default function KalenderKuPage() {
       setDriveToken(token);
       localStorage.setItem(DRIVE_CONNECTED_KEY, "true");
       localStorage.setItem(DRIVE_TOKEN_KEY, token);
+      const userInfo = await fetchGoogleUserInfo(token);
+      if (userInfo) {
+        setDriveAccount(userInfo);
+        localStorage.setItem(DRIVE_USER_KEY, JSON.stringify(userInfo));
+      }
 
       // Cek apakah sudah ada data di Google Drive
       const remoteTasks = await loadTasksFromDrive(token);
@@ -283,6 +294,12 @@ export default function KalenderKuPage() {
     if (cachedToken) {
       setDriveToken(cachedToken);
       setSyncStatus("synced");
+      const savedUser = localStorage.getItem(DRIVE_USER_KEY);
+      if (savedUser) {
+        try {
+          setDriveAccount(JSON.parse(savedUser));
+        } catch {}
+      }
     }
   };
 
@@ -318,6 +335,7 @@ export default function KalenderKuPage() {
   });
 
   const monthlyHolidays = holidays.filter((h) => h.date.startsWith(monthPrefix));
+  const monthlyTasks = tasks.filter((t) => t.tanggal.startsWith(monthPrefix));
 
   return (
     <>
@@ -351,12 +369,15 @@ export default function KalenderKuPage() {
                 isConnected={Boolean(driveToken)}
                 syncStatus={syncStatus}
                 lastSyncTime={lastSyncTime}
+                accountInfo={driveAccount}
                 onConnect={handleConnectDrive}
                 onDisconnect={() => {
                   setDriveToken(null);
+                  setDriveAccount(null);
                   setSyncStatus("idle");
                   localStorage.removeItem(DRIVE_CONNECTED_KEY);
                   localStorage.removeItem(DRIVE_TOKEN_KEY);
+                  localStorage.removeItem(DRIVE_USER_KEY);
                 }}
                 onManualSync={handleManualSync}
               />
@@ -381,6 +402,8 @@ export default function KalenderKuPage() {
                   setCurrentMonth(month);
                   setCurrentYear(year);
                 }}
+                includePrintTasks={includePrintTasks}
+                onToggleIncludePrintTasks={setIncludePrintTasks}
               />
             </div>
 
@@ -422,6 +445,8 @@ export default function KalenderKuPage() {
         daysInMonth={daysInMonth}
         startWeekday={startWeekday}
         holidays={monthlyHolidays}
+        tasks={monthlyTasks}
+        includeTasks={includePrintTasks}
       />
     </>
   );

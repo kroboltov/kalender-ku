@@ -1,7 +1,7 @@
 import { TaskItem } from "../app/types";
 
 const DRIVE_FILE_NAME = "kalender_indonesia_tasks.json";
-const SCOPE = "https://www.googleapis.com/auth/drive.appdata";
+const SCOPE = "https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile";
 
 export interface DriveUser {
   email: string;
@@ -101,5 +101,29 @@ export async function saveTasksToDrive(accessToken: string, tasks: TaskItem[]): 
 
   if (!res.ok) {
     throw new Error("Gagal mengunggah backup ke Google Drive");
+  }
+}
+
+export interface GoogleAccountInfo {
+  name?: string;
+  email: string;
+}
+
+export async function fetchGoogleUserInfo(
+  accessToken: string
+): Promise<GoogleAccountInfo | null> {
+  try {
+    const res = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data.email) return null;
+    return {
+      name: data.name,
+      email: data.email,
+    };
+  } catch {
+    return null;
   }
 }

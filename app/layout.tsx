@@ -8,7 +8,7 @@ const plusJakarta = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "KalenderKu ID — Kalender Indonesia, Task Harian & Sinkronisasi Drive 🗓️",
+  title: "KalenderKu ID — Kalender Indonesia, Task Harian & Sinkronisasi Google Drive 🗓️",
   description:
     "Aplikasi kalender nasional Indonesia lengkap dengan pencatatan task harian, import/export Excel, dan sinkronisasi otomatis ke Google Drive.",
   icons: {

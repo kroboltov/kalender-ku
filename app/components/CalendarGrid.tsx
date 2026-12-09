@@ -15,6 +15,8 @@ interface CalendarGridProps {
   onNextMonth: () => void;
   onToday: () => void;
   onChangeMonthYear?: (month: number, year: number) => void;
+  includePrintTasks: boolean;
+  onToggleIncludePrintTasks: (checked: boolean) => void;
 }
 
 const NAMA_BULAN = [
@@ -38,6 +40,8 @@ export default function CalendarGrid({
   onNextMonth,
   onToday,
   onChangeMonthYear,
+  includePrintTasks,
+  onToggleIncludePrintTasks,
 }: CalendarGridProps) {
   const firstDayOfMonth = new Date(currentYear, currentMonth, 1).getDay();
   const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
@@ -149,6 +153,15 @@ export default function CalendarGrid({
             <span>🖨️</span>
             <span>Print</span>
           </button>
+          <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includePrintTasks}
+              onChange={(e) => onToggleIncludePrintTasks(e.target.checked)}
+              className="accent-rose-600 rounded cursor-pointer"
+            />
+            <span>+ Task</span>
+          </label>
         </div>
       </div>
 

@@ -6,6 +6,7 @@ interface DriveSyncBarProps {
   isConnected: boolean;
   syncStatus: "idle" | "syncing" | "synced" | "error";
   lastSyncTime: string;
+  accountInfo?: { name?: string; email: string } | null;
   onConnect: () => void;
   onDisconnect: () => void;
   onManualSync: () => void;
@@ -15,6 +16,7 @@ export default function DriveSyncBar({
   isConnected,
   syncStatus,
   lastSyncTime,
+  accountInfo,
   onConnect,
   onDisconnect,
   onManualSync,
@@ -32,17 +34,28 @@ export default function DriveSyncBar({
         </button>
       ) : (
         <div className="flex flex-wrap items-center gap-2 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-2xl">
-          <span className="text-xs font-bold text-emerald-700 flex items-center gap-1.5">
-            {syncStatus === "syncing" && (
-              <>
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
-                Menyinkronkan...
-              </>
+          <div className="flex flex-col text-left">
+            <span className="text-xs font-bold text-emerald-700 flex items-center gap-1.5">
+              {syncStatus === "syncing" && (
+                <>
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
+                  Menyinkronkan...
+                </>
+              )}
+              {syncStatus === "synced" && <>✅ Tersinkron {lastSyncTime && `(${lastSyncTime})`}</>}
+              {syncStatus === "error" && <>⚠️ Gagal Sync (Tersimpan Lokal)</>}
+              {syncStatus === "idle" && <>☁️ Drive Terhubung</>}
+            </span>
+
+            {accountInfo?.email && (
+              <span
+                className="text-[10px] text-emerald-800/80 font-medium truncate max-w-[190px]"
+                title={`${accountInfo.name ? accountInfo.name + " • " : ""}${accountInfo.email}`}
+              >
+                👤 {accountInfo.email}
+              </span>
             )}
-            {syncStatus === "synced" && <>✅ Tersinkron {lastSyncTime && `(${lastSyncTime})`}</>}
-            {syncStatus === "error" && <>⚠️ Gagal Sync (Tersimpan Lokal)</>}
-            {syncStatus === "idle" && <>☁️ Drive Terhubung</>}
-          </span>
+          </div>
 
           <button
             type="button"
