@@ -156,7 +156,7 @@ const syncTasksWithAutoRefresh = async (
 
     try {
       setSyncStatus("syncing");
-      const token = await requestGoogleDriveToken(GOOGLE_CLIENT_ID, false);
+      const token = await requestGoogleDriveToken(GOOGLE_CLIENT_ID);
       setDriveToken(token);
       localStorage.setItem(DRIVE_CONNECTED_KEY, "true");
       const userInfo = await fetchGoogleUserInfo(token);
