@@ -42,14 +42,21 @@ export default function DriveSyncBar({
                   Menyinkronkan...
                 </>
               )}
-              {syncStatus === "synced" && <>✅ Tersinkron {lastSyncTime && `(${lastSyncTime})`}</>}
+              {syncStatus === "synced" && (
+                <>
+                  ✅ Tersinkron
+                  {lastSyncTime && (
+                    <span className="hidden sm:inline"> ({lastSyncTime})</span>
+                  )}
+                </>
+              )}
               {syncStatus === "error" && <>⚠️ Gagal Sync (Tersimpan Lokal)</>}
               {syncStatus === "idle" && <>☁️ Drive Terhubung</>}
             </span>
 
             {accountInfo?.email && (
               <span
-                className="text-[10px] text-emerald-800/80 font-medium truncate max-w-[190px]"
+                className="hidden sm:block text-[10px] text-emerald-800/80 font-medium truncate max-w-[160px]"
                 title={`${accountInfo.name ? accountInfo.name + " • " : ""}${accountInfo.email}`}
               >
                 👤 {accountInfo.email}

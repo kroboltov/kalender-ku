@@ -50,6 +50,17 @@ export default function KalenderKuPage() {
   const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "synced" | "error">("idle");
   const [lastSyncTime, setLastSyncTime] = useState<string>("");
   const isInitialDriveLoad = useRef<boolean>(false);
+  const taskSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const handleSelectDateFromCalendar = (dateStr: string) => {
+    setSelectedDate(dateStr);
+    // Di layar HP/tablet (< 1024px), gulir otomatis ke panel agenda di bawah kalender
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setTimeout(() => {
+        taskSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 80);
+    }
+  };
 
   // Helper 1: Gabungkan task lokal & Drive berdasarkan timestamp updatedAt terbaru
   const mergeTasksByTimestamp = (
@@ -428,45 +439,48 @@ export default function KalenderKuPage() {
 
         <div>
           {/* NAVBAR ATAS */}
-          <header className="bg-white border-b border-slate-200/80 px-4 py-3.5 sticky top-0 z-20">
-            <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <header className="bg-white border-b border-slate-200/80 px-3 sm:px-4 py-2.5 sm:py-3.5 md:sticky md:top-0 z-20">
+            <div className="max-w-6xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center text-xl shadow-xs">
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center text-lg sm:text-xl shadow-xs shrink-0">
                   🗓️
                 </div>
                 <div>
-                  <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 leading-none">
+                  <h1 className="text-base sm:text-xl font-extrabold text-slate-900 leading-none">
                     KalenderKu <span className="text-rose-600">ID</span>
                   </h1>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
+                  <p className="text-[11px] text-slate-400 mt-0.5 hidden sm:block">
                     Kalender Indonesia, Task Harian & Sinkronisasi Google Drive
                   </p>
                 </div>
               </div>
 
-              <TaskReminderControl tasks={visibleTasks} todayStr={todayStr} />
-              <DriveSyncBar
-                isConnected={Boolean(driveToken)}
-                syncStatus={syncStatus}
-                lastSyncTime={lastSyncTime}
-                accountInfo={driveAccount}
-                onConnect={handleConnectDrive}
-                onDisconnect={() => {
-                  setDriveToken(null);
-                  setDriveAccount(null);
-                  setSyncStatus("idle");
-                  localStorage.removeItem(DRIVE_CONNECTED_KEY);
-                  localStorage.removeItem(DRIVE_TOKEN_KEY);
-                  localStorage.removeItem(DRIVE_TOKEN_EXPIRY_KEY);
-                  localStorage.removeItem(DRIVE_USER_KEY);
-                }}
-                onManualSync={handleManualSync}
-              />
+              {/* Baris kontrol: sejajar horizontal & kompak di layar HP */}
+              <div className="flex items-center justify-between md:justify-end gap-2 w-full md:w-auto">
+                <TaskReminderControl tasks={visibleTasks} todayStr={todayStr} />
+                <DriveSyncBar
+                  isConnected={Boolean(driveToken)}
+                  syncStatus={syncStatus}
+                  lastSyncTime={lastSyncTime}
+                  accountInfo={driveAccount}
+                  onConnect={handleConnectDrive}
+                  onDisconnect={() => {
+                    setDriveToken(null);
+                    setDriveAccount(null);
+                    setSyncStatus("idle");
+                    localStorage.removeItem(DRIVE_CONNECTED_KEY);
+                    localStorage.removeItem(DRIVE_TOKEN_KEY);
+                    localStorage.removeItem(DRIVE_TOKEN_EXPIRY_KEY);
+                    localStorage.removeItem(DRIVE_USER_KEY);
+                  }}
+                  onManualSync={handleManualSync}
+                />
+              </div>
             </div>
           </header>
 
           {/* LAYOUT UTAMA (GABUNGAN KALENDER BULANAN + PANEL TASK HARIAN) */}
-          <main className="max-w-6xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <main className="max-w-6xl mx-auto px-3 sm:px-4 py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
             <div className="lg:col-span-7">
               <CalendarGrid
                 currentMonth={currentMonth}
@@ -475,7 +489,7 @@ export default function KalenderKuPage() {
                 todayStr={todayStr}
                 tasks={visibleTasks}
                 holidays={holidays}
-                onSelectDate={setSelectedDate}
+                onSelectDate={handleSelectDateFromCalendar}
                 onPrevMonth={handlePrevMonth}
                 onNextMonth={handleNextMonth}
                 onToday={handleToday}
@@ -488,7 +502,7 @@ export default function KalenderKuPage() {
               />
             </div>
 
-            <div className="lg:col-span-5">
+            <div ref={taskSectionRef} className="lg:col-span-5 scroll-mt-4">
               <TaskPanel
                 selectedDate={selectedDate}
                 tasks={visibleTasks}
