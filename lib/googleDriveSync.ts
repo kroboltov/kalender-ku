@@ -22,7 +22,7 @@ export interface GoogleAccountInfo {
 export function requestGoogleDriveToken(
   clientId: string,
   loginHint?: string
-): Promise<string> {
+): Promise<string | null> {
   return new Promise((resolve, reject) => {
     const google = (window as any).google;
     if (!google?.accounts?.oauth2) {
@@ -36,6 +36,10 @@ export function requestGoogleDriveToken(
       hint: loginHint || undefined,
       callback: (response: any) => {
         if (response.error) {
+          if (response.error === "popup_closed_by_user") {
+            resolve(null);
+            return;
+          }
           reject(new Error(response.error_description || response.error));
           return;
         }
@@ -48,11 +52,20 @@ export function requestGoogleDriveToken(
 
           resolve(response.access_token);
         } else {
-          reject(new Error("Access token tidak diterima dari Google."));
+          resolve(null);
         }
       },
       error_callback: (err: any) => {
-        reject(new Error(err?.message || "Gagal otorisasi Google Drive."));
+        const msg = err?.message || err?.type || "";
+        if (
+          msg.includes("Popup window closed") ||
+          msg.includes("popup_closed")
+        ) {
+          // Kembalikan null secara normal tanpa melempar Error ke overlay Next.js
+          resolve(null);
+          return;
+        }
+        reject(new Error(msg || "Gagal otorisasi Google Drive."));
       },
     });
 

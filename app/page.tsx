@@ -52,9 +52,9 @@ export default function KalenderKuPage() {
   const isInitialDriveLoad = useRef<boolean>(false);
   const taskSectionRef = useRef<HTMLDivElement | null>(null);
 
+  // Gulir otomatis ke panel agenda saat tanggal dipilih di layar HP/tablet
   const handleSelectDateFromCalendar = (dateStr: string) => {
     setSelectedDate(dateStr);
-    // Di layar HP/tablet (< 1024px), gulir otomatis ke panel agenda di bawah kalender
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
       setTimeout(() => {
         taskSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -93,10 +93,16 @@ export default function KalenderKuPage() {
 
     if (!activeToken) {
       if (allowPopup) {
-        activeToken = await requestGoogleDriveToken(
+        const newToken = await requestGoogleDriveToken(
           GOOGLE_CLIENT_ID,
           driveAccount?.email
         );
+        if (!newToken) {
+          // User menutup pop-up: kembalikan status dengan tenang tanpa error
+          setSyncStatus(driveToken ? "synced" : "idle");
+          return;
+        }
+        activeToken = newToken;
         setDriveToken(activeToken);
       } else {
         throw new Error("TOKEN_EXPIRED");
@@ -132,6 +138,10 @@ export default function KalenderKuPage() {
           GOOGLE_CLIENT_ID,
           driveAccount?.email
         );
+        if (!refreshed) {
+          setSyncStatus("error");
+          return;
+        }
         setDriveToken(refreshed);
         await executeTwoWay(refreshed);
       } else {
@@ -209,6 +219,11 @@ export default function KalenderKuPage() {
     try {
       setSyncStatus("syncing");
       const token = await requestGoogleDriveToken(GOOGLE_CLIENT_ID);
+      if (!token) {
+        setSyncStatus("idle");
+        return;
+      }
+
       setDriveToken(token);
       localStorage.setItem(DRIVE_CONNECTED_KEY, "true");
       const userInfo = await fetchGoogleUserInfo(token);
@@ -438,7 +453,7 @@ export default function KalenderKuPage() {
         />
 
         <div>
-          {/* NAVBAR ATAS */}
+          {/* NAVBAR ATAS (Ringkas di layar HP, Sticky di Desktop) */}
           <header className="bg-white border-b border-slate-200/80 px-3 sm:px-4 py-2.5 sm:py-3.5 md:sticky md:top-0 z-20">
             <div className="max-w-6xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
               <div className="flex items-center gap-2.5">
@@ -455,7 +470,6 @@ export default function KalenderKuPage() {
                 </div>
               </div>
 
-              {/* Baris kontrol: sejajar horizontal & kompak di layar HP */}
               <div className="flex items-center justify-between md:justify-end gap-2 w-full md:w-auto">
                 <TaskReminderControl tasks={visibleTasks} todayStr={todayStr} />
                 <DriveSyncBar
