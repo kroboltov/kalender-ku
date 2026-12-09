@@ -1,13 +1,72 @@
 import * as XLSX from "xlsx";
 import { TaskItem } from "../app/types";
 
+// Helper untuk menormalisasi berbagai format tanggal dari Excel menjadi YYYY-MM-DD
+function normalizeExcelDate(raw: unknown): string {
+  if (raw === null || raw === undefined || raw === "") return "";
+
+  // 1. Jika berupa angka serial Excel (contoh: 46365 -> 2026-12-09)
+  if (typeof raw === "number" && raw > 20000) {
+    const utcDays = Math.floor(raw - 25569);
+    const date = new Date(utcDays * 86400 * 1000);
+    const yyyy = date.getUTCFullYear();
+    const mm = String(date.getUTCMonth() + 1).padStart(2, "0");
+    const dd = String(date.getUTCDate()).padStart(2, "0");
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  // 2. Jika berupa objek Date dari SheetJS
+  if (raw instanceof Date && !isNaN(raw.getTime())) {
+    const yyyy = raw.getFullYear();
+    const mm = String(raw.getMonth() + 1).padStart(2, "0");
+    const dd = String(raw.getDate()).padStart(2, "0");
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  const str = String(raw).trim();
+
+  // 3. Jika berupa string angka 5 digit ("46365")
+  if (/^\d{5}$/.test(str)) {
+    const utcDays = Math.floor(Number(str) - 25569);
+    const date = new Date(utcDays * 86400 * 1000);
+    return date.toISOString().slice(0, 10);
+  }
+
+  // 4. Jika sudah format YYYY-MM-DD
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+
+  // 5. Jika format DD/MM/YYYY atau DD-MM-YYYY
+  const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmy) {
+    const [, dd, mm, yyyy] = dmy;
+    return `${yyyy}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}`;
+  }
+
+  return str;
+}
+
+// Helper untuk menormalisasi format Jam (jika Excel menyimpannya sebagai pecahan desimal 0.4583 -> "11:00")
+function normalizeExcelTime(raw: unknown): string {
+  if (raw === null || raw === undefined || raw === "") return "";
+
+  if (typeof raw === "number" && raw >= 0 && raw < 1) {
+    const totalMinutes = Math.round(raw * 24 * 60);
+    const hh = String(Math.floor(totalMinutes / 60)).padStart(2, "0");
+    const mm = String(totalMinutes % 60).padStart(2, "0");
+    return `${hh}:${mm}`;
+  }
+
+  const str = String(raw).trim();
+  return str === "-" ? "" : str;
+}
+
 // 1. Download Template Excel siap isi
 export function downloadTaskTemplate() {
   const sampleData = [
     {
       Tanggal: "2026-12-10",
       Jam: "09:00",
-      "Judul Task": "Meeting Proyek Kawan Dana",
+      "Judul Task": "Meeting Proyek KalenderKu",
       Kategori: "Kerja",
       Catatan: "Siapkan presentasi progres",
     },
@@ -44,30 +103,31 @@ export async function parseTasksFromExcel(file: File): Promise<TaskItem[]> {
   const parsed: TaskItem[] = [];
 
   rows.forEach((row, index) => {
-    const rawTanggal = String(row["Tanggal"] || row["tanggal"] || "").trim();
-    const rawJudul = String(row["Judul Task"] || row["Judul"] || row["judul"] || "").trim();
+    const rawTanggalVal = row["Tanggal"] ?? row["tanggal"];
+    const normalizedDate = normalizeExcelDate(rawTanggalVal);
+    const rawJudul = String(
+      row["Judul Task"] || row["Judul"] || row["judul"] || ""
+    ).trim();
 
-    // Lewati baris kosong atau format tanggal tidak valid
-    if (!rawTanggal || !rawJudul) return;
-
-    // Normalisasi tanggal jika formatnya DD/MM/YYYY menjadi YYYY-MM-DD
-    let normalizedDate = rawTanggal;
-    if (/^\d{2}\/\d{2}\/\d{4}$/.test(rawTanggal)) {
-      const [dd, mm, yyyy] = rawTanggal.split("/");
-      normalizedDate = `${yyyy}-${mm}-${dd}`;
+    // Lewati baris kosong atau tanggal yang tidak berformat YYYY-MM-DD
+    if (!normalizedDate || !/^\d{4}-\d{2}-\d{2}$/.test(normalizedDate) || !rawJudul) {
+      return;
     }
 
-    const rawJam = String(row["Jam"] || row["jam"] || "").trim();
+    const normalizedJam = normalizeExcelTime(row["Jam"] ?? row["jam"]);
     const rawCatatan = String(row["Catatan"] || row["catatan"] || "").trim();
+    const rawStatus = String(row["Status"] || row["status"] || "")
+      .trim()
+      .toLowerCase();
 
     parsed.push({
       id: `excel-${Date.now()}-${index}`,
       tanggal: normalizedDate,
-      jam: rawJam === "-" ? "" : rawJam,
+      jam: normalizedJam,
       judul: rawJudul,
       kategori: String(row["Kategori"] || row["kategori"] || "Pribadi").trim(),
       catatan: rawCatatan === "-" ? "" : rawCatatan,
-      selesai: false,
+      selesai: rawStatus === "selesai",
       updatedAt: Date.now(),
     });
   });
@@ -103,8 +163,8 @@ export function exportTasksToExcel(
 
   const dataRows = sorted.map((t, i) => ({
     No: i + 1,
-    Tanggal: t.tanggal,
-    Jam: t.jam || "",
+    Tanggal: String(t.tanggal),
+    Jam: String(t.jam || ""),
     "Judul Task": t.judul,
     Kategori: t.kategori,
     Catatan: t.catatan || "",
@@ -112,6 +172,22 @@ export function exportTasksToExcel(
   }));
 
   const worksheet = XLSX.utils.json_to_sheet(dataRows);
+
+  // Paksa kolom Tanggal (kolom B) & Jam (kolom C) bertipe teks ('s') agar Excel tidak mengubahnya menjadi serial number
+  const range = XLSX.utils.decode_range(worksheet["!ref"] || "A1:G1");
+  for (let R = 1; R <= range.e.r; ++R) {
+    const dateCell = worksheet[XLSX.utils.encode_cell({ r: R, c: 1 })];
+    if (dateCell) {
+      dateCell.t = "s";
+      dateCell.z = "@";
+    }
+    const timeCell = worksheet[XLSX.utils.encode_cell({ r: R, c: 2 })];
+    if (timeCell) {
+      timeCell.t = "s";
+      timeCell.z = "@";
+    }
+  }
+
   worksheet["!cols"] = [
     { wch: 6 },
     { wch: 14 },

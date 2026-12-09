@@ -20,6 +20,7 @@ import {
   fetchGoogleUserInfo,
   GoogleAccountInfo,
 } from "../lib/googleDriveSync";
+import TaskReminderControl from "./components/TaskReminderControl";
 
 const STORAGE_KEY = "kalender_indonesia_tasks_v1";
 const DRIVE_CONNECTED_KEY = "kalender_drive_connected_v1";
@@ -364,7 +365,8 @@ export default function KalenderKuPage() {
                   </p>
                 </div>
               </div>
-
+              
+              <TaskReminderControl tasks={tasks} todayStr={todayStr} />
               <DriveSyncBar
                 isConnected={Boolean(driveToken)}
                 syncStatus={syncStatus}
@@ -381,6 +383,7 @@ export default function KalenderKuPage() {
                 }}
                 onManualSync={handleManualSync}
               />
+              
             </div>
           </header>
 
