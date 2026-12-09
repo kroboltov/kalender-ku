@@ -1,7 +1,11 @@
 import { TaskItem } from "../app/types";
 
 const DRIVE_FILE_NAME = "kalender_indonesia_tasks.json";
-const SCOPE = "https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile";
+const SCOPE =
+  "https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile";
+
+export const DRIVE_TOKEN_KEY = "kalender_drive_token_v1";
+export const DRIVE_TOKEN_EXPIRY_KEY = "kalender_drive_token_expiry_v1";
 
 export interface DriveUser {
   email: string;
@@ -9,8 +13,16 @@ export interface DriveUser {
   picture?: string;
 }
 
-// 1. Inisialisasi & Request Access Token Google Identity Services
-export function requestGoogleDriveToken(clientId: string, silent = false): Promise<string> {
+export interface GoogleAccountInfo {
+  name?: string;
+  email: string;
+}
+
+// 1. Inisialisasi & Request Access Token Google Identity Services (mendukung silent refresh)
+export function requestGoogleDriveToken(
+  clientId: string,
+  loginHint?: string
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const google = (window as any).google;
     if (!google?.accounts?.oauth2) {
@@ -21,20 +33,54 @@ export function requestGoogleDriveToken(clientId: string, silent = false): Promi
     const tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: clientId,
       scope: SCOPE,
+      hint: loginHint || undefined,
       callback: (response: any) => {
         if (response.error) {
           reject(new Error(response.error_description || response.error));
-        } else {
-          resolve(response.access_token);
+          return;
         }
+        if (response.access_token) {
+          const expiresInSec = Number(response.expires_in) || 3600;
+          const expiryTime = Date.now() + (expiresInSec - 120) * 1000;
+
+          localStorage.setItem(DRIVE_TOKEN_KEY, response.access_token);
+          localStorage.setItem(DRIVE_TOKEN_EXPIRY_KEY, String(expiryTime));
+
+          resolve(response.access_token);
+        } else {
+          reject(new Error("Access token tidak diterima dari Google."));
+        }
+      },
+      error_callback: (err: any) => {
+        reject(new Error(err?.message || "Gagal otorisasi Google Drive."));
       },
     });
 
-    tokenClient.requestAccessToken({ prompt: silent ? "none" : "" });
+    tokenClient.requestAccessToken({
+      prompt: "",
+      login_hint: loginHint || undefined,
+    });
   });
 }
 
-// 2. Cari ID file JSON di folder tersembunyi appDataFolder
+// 2. Helper mendapatkan token valid (otomatis silent refresh jika hampir/sudah kedaluwarsa)
+// Helper mengecek apakah token lokal masih berlaku (tanpa memicu pop-up otomatis)
+export function getValidGoogleDriveToken(): string | null {
+  const currentToken = localStorage.getItem(DRIVE_TOKEN_KEY);
+  const expiryStr = localStorage.getItem(DRIVE_TOKEN_EXPIRY_KEY);
+
+  if (!currentToken) return null;
+
+  const expiryTime = expiryStr ? Number(expiryStr) : 0;
+  if (Date.now() < expiryTime) {
+    return currentToken;
+  }
+
+  // Jika sudah lewat 1 jam, kembalikan null agar diperbarui saat user mengklik Sync
+  return null;
+}
+
+// 3. Cari ID file JSON di folder tersembunyi appDataFolder
 async function findSyncFileId(accessToken: string): Promise<string | null> {
   const query = encodeURIComponent(`name='${DRIVE_FILE_NAME}' and trashed=false`);
   const res = await fetch(
@@ -43,13 +89,16 @@ async function findSyncFileId(accessToken: string): Promise<string | null> {
       headers: { Authorization: `Bearer ${accessToken}` },
     }
   );
+  if (res.status === 401) throw new Error("UNAUTHORIZED");
   if (!res.ok) throw new Error("Gagal mencari file sinkronisasi di Google Drive");
   const data = await res.json();
   return data.files?.[0]?.id || null;
 }
 
-// 3. Unduh daftar task dari Google Drive
-export async function loadTasksFromDrive(accessToken: string): Promise<TaskItem[] | null> {
+// 4. Unduh daftar task dari Google Drive
+export async function loadTasksFromDrive(
+  accessToken: string
+): Promise<TaskItem[] | null> {
   const fileId = await findSyncFileId(accessToken);
   if (!fileId) return null;
 
@@ -59,13 +108,17 @@ export async function loadTasksFromDrive(accessToken: string): Promise<TaskItem[
       headers: { Authorization: `Bearer ${accessToken}` },
     }
   );
+  if (res.status === 401) throw new Error("UNAUTHORIZED");
   if (!res.ok) throw new Error("Gagal mengunduh data dari Google Drive");
   const data = await res.json();
   return Array.isArray(data?.tasks) ? data.tasks : [];
 }
 
-// 4. Simpan / Perbarui daftar task ke Google Drive (Multipart Upload)
-export async function saveTasksToDrive(accessToken: string, tasks: TaskItem[]): Promise<void> {
+// 5. Simpan / Perbarui daftar task ke Google Drive (Multipart Upload)
+export async function saveTasksToDrive(
+  accessToken: string,
+  tasks: TaskItem[]
+): Promise<void> {
   const existingFileId = await findSyncFileId(accessToken);
   const metadata = existingFileId
     ? { name: DRIVE_FILE_NAME }
@@ -99,14 +152,12 @@ export async function saveTasksToDrive(accessToken: string, tasks: TaskItem[]): 
     body: multipartBody,
   });
 
+  if (res.status === 401) {
+    throw new Error("UNAUTHORIZED");
+  }
   if (!res.ok) {
     throw new Error("Gagal mengunggah backup ke Google Drive");
   }
-}
-
-export interface GoogleAccountInfo {
-  name?: string;
-  email: string;
 }
 
 export async function fetchGoogleUserInfo(

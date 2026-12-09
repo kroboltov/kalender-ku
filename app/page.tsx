@@ -15,16 +15,18 @@ import {
 } from "../lib/excelHelper";
 import {
   requestGoogleDriveToken,
+  getValidGoogleDriveToken,
   loadTasksFromDrive,
   saveTasksToDrive,
   fetchGoogleUserInfo,
   GoogleAccountInfo,
+  DRIVE_TOKEN_KEY,
+  DRIVE_TOKEN_EXPIRY_KEY,
 } from "../lib/googleDriveSync";
 import TaskReminderControl from "./components/TaskReminderControl";
 
 const STORAGE_KEY = "kalender_indonesia_tasks_v1";
 const DRIVE_CONNECTED_KEY = "kalender_drive_connected_v1";
-const DRIVE_TOKEN_KEY = "kalender_drive_token_v1";
 const DRIVE_USER_KEY = "kalender_drive_user_v1";
 
 const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
@@ -48,6 +50,47 @@ export default function KalenderKuPage() {
   const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "synced" | "error">("idle");
   const [lastSyncTime, setLastSyncTime] = useState<string>("");
   const isInitialDriveLoad = useRef<boolean>(false);
+
+const syncTasksWithAutoRefresh = async (
+    tasksToSave: TaskItem[],
+    allowPopup = false
+  ) => {
+    setSyncStatus("syncing");
+    let activeToken = getValidGoogleDriveToken();
+
+    if (!activeToken) {
+      if (allowPopup) {
+        activeToken = await requestGoogleDriveToken(
+          GOOGLE_CLIENT_ID,
+          driveAccount?.email
+        );
+        setDriveToken(activeToken);
+      } else {
+        throw new Error("TOKEN_EXPIRED");
+      }
+    }
+
+    try {
+      await saveTasksToDrive(activeToken, tasksToSave);
+    } catch (err: any) {
+      if (err?.message === "UNAUTHORIZED" && allowPopup) {
+        const refreshed = await requestGoogleDriveToken(
+          GOOGLE_CLIENT_ID,
+          driveAccount?.email
+        );
+        setDriveToken(refreshed);
+        await saveTasksToDrive(refreshed, tasksToSave);
+      } else {
+        throw err;
+      }
+    }
+
+    setSyncStatus("synced");
+    const now = new Date();
+    setLastSyncTime(
+      `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`
+    );
+  };
 
   // 1. Set tanggal hari ini & muat data lokal saat pertama dibuka
   useEffect(() => {
@@ -91,13 +134,7 @@ export default function KalenderKuPage() {
 
     const timer = setTimeout(async () => {
       try {
-        setSyncStatus("syncing");
-        await saveTasksToDrive(driveToken, tasks);
-        setSyncStatus("synced");
-        const now = new Date();
-        setLastSyncTime(
-          `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`
-        );
+        await syncTasksWithAutoRefresh(tasks);
       } catch {
         setSyncStatus("error");
       }
@@ -105,6 +142,8 @@ export default function KalenderKuPage() {
 
     return () => clearTimeout(timer);
   }, [tasks, isLoaded, driveToken]);
+
+
 
   // Handler Koneksi Google Drive
   const handleConnectDrive = async () => {
@@ -117,10 +156,9 @@ export default function KalenderKuPage() {
 
     try {
       setSyncStatus("syncing");
-      const token = await requestGoogleDriveToken(GOOGLE_CLIENT_ID);
+      const token = await requestGoogleDriveToken(GOOGLE_CLIENT_ID, false);
       setDriveToken(token);
       localStorage.setItem(DRIVE_CONNECTED_KEY, "true");
-      localStorage.setItem(DRIVE_TOKEN_KEY, token);
       const userInfo = await fetchGoogleUserInfo(token);
       if (userInfo) {
         setDriveAccount(userInfo);
@@ -130,7 +168,6 @@ export default function KalenderKuPage() {
       // Cek apakah sudah ada data di Google Drive
       const remoteTasks = await loadTasksFromDrive(token);
       if (remoteTasks && remoteTasks.length > 0) {
-        // Gabungkan data lokal & Drive berdasarkan ID unik (ambil yang terbaru)
         const mergedMap = new Map<string, TaskItem>();
         [...tasks, ...remoteTasks].forEach((item) => {
           const existing = mergedMap.get(item.id);
@@ -143,7 +180,6 @@ export default function KalenderKuPage() {
         setTasks(mergedList);
         await saveTasksToDrive(token, mergedList);
       } else if (tasks.length > 0) {
-        // Unggah data lokal pertama kali ke Drive
         await saveTasksToDrive(token, tasks);
       }
 
@@ -160,15 +196,8 @@ export default function KalenderKuPage() {
   };
 
   const handleManualSync = async () => {
-    if (!driveToken) return;
     try {
-      setSyncStatus("syncing");
-      await saveTasksToDrive(driveToken, tasks);
-      setSyncStatus("synced");
-      const now = new Date();
-      setLastSyncTime(
-        `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`
-      );
+      await syncTasksWithAutoRefresh(tasks, true);
     } catch {
       setSyncStatus("error");
     }
@@ -223,7 +252,6 @@ export default function KalenderKuPage() {
       const uniqueNewTasks: TaskItem[] = [];
       let skippedCount = 0;
 
-      // Buat kunci unik dari task yang sudah ada di kalender
       const existingKeys = new Set(
         tasks.map(
           (t) => `${t.tanggal}|${t.judul.trim().toLowerCase()}|${(t.jam || "").trim()}`
@@ -291,16 +319,20 @@ export default function KalenderKuPage() {
     const wasConnected = localStorage.getItem(DRIVE_CONNECTED_KEY) === "true";
     if (!wasConnected) return;
 
-    const cachedToken = localStorage.getItem(DRIVE_TOKEN_KEY);
-    if (cachedToken) {
-      setDriveToken(cachedToken);
+    const savedUser = localStorage.getItem(DRIVE_USER_KEY);
+    if (savedUser) {
+      try {
+        setDriveAccount(JSON.parse(savedUser));
+      } catch {}
+    }
+
+    const validToken = getValidGoogleDriveToken();
+    if (validToken) {
+      setDriveToken(validToken);
       setSyncStatus("synced");
-      const savedUser = localStorage.getItem(DRIVE_USER_KEY);
-      if (savedUser) {
-        try {
-          setDriveAccount(JSON.parse(savedUser));
-        } catch {}
-      }
+    } else if (localStorage.getItem(DRIVE_TOKEN_KEY)) {
+      setDriveToken(localStorage.getItem(DRIVE_TOKEN_KEY));
+      setSyncStatus("error");
     }
   };
 
@@ -365,7 +397,7 @@ export default function KalenderKuPage() {
                   </p>
                 </div>
               </div>
-              
+
               <TaskReminderControl tasks={tasks} todayStr={todayStr} />
               <DriveSyncBar
                 isConnected={Boolean(driveToken)}
@@ -379,11 +411,11 @@ export default function KalenderKuPage() {
                   setSyncStatus("idle");
                   localStorage.removeItem(DRIVE_CONNECTED_KEY);
                   localStorage.removeItem(DRIVE_TOKEN_KEY);
+                  localStorage.removeItem(DRIVE_TOKEN_EXPIRY_KEY);
                   localStorage.removeItem(DRIVE_USER_KEY);
                 }}
                 onManualSync={handleManualSync}
               />
-              
             </div>
           </header>
 
