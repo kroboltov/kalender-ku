@@ -9,26 +9,36 @@ interface TaskReminderControlProps {
 }
 
 const REMINDER_INTERVAL_KEY = "kalender_reminder_interval_v1";
-const LAST_NOTIFIED_KEY = "kalender_last_notified_ts_v1";
+const LAST_UNTIMED_NOTIFIED_KEY = "kalender_last_untimed_notified_ts_v1";
+const NOTIFIED_TIMED_IDS_KEY = "kalender_notified_timed_ids_v1";
 
 // Cek apakah waktu saat ini berada di rentang 07:30 - 17:00
 function isWithinWorkHours(now: Date): boolean {
   const totalMinutes = now.getHours() * 60 + now.getMinutes();
-  const startMinutes = 7 * 60 + 30; // 07:30 (450 menit)
-  const endMinutes = 17 * 60; // 17:00 (1020 menit)
+  const startMinutes = 7 * 60 + 30; // 07:30
+  const endMinutes = 17 * 60; // 17:00
   return totalMinutes >= startMinutes && totalMinutes <= endMinutes;
+}
+
+// Ubah string "HH:MM" menjadi total menit sejak 00:00
+function parseTimeToMinutes(jamStr: string): number | null {
+  const match = jamStr.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const hh = Number(match[1]);
+  const mm = Number(match[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
 }
 
 export default function TaskReminderControl({
   tasks,
   todayStr,
 }: TaskReminderControlProps) {
-  // 0 = mati, 1 / 2 / 3 = interval dalam jam
+  // 0 = mati, 1 / 2 / 3 = interval dalam jam untuk task TANPA jam
   const [intervalHours, setIntervalHours] = useState<number>(2);
   const [permission, setPermission] = useState<NotificationPermission>("default");
   const [inAppAlert, setInAppAlert] = useState<string | null>(null);
 
-  // Muat pengaturan interval & cek status izin notifikasi browser
   useEffect(() => {
     const saved = localStorage.getItem(REMINDER_INTERVAL_KEY);
     if (saved !== null) setIntervalHours(Number(saved));
@@ -65,7 +75,6 @@ export default function TaskReminderControl({
     }
   };
 
-  // Timer pengecekan setiap 1 menit (khusus jam 07:30 - 17:00)
   useEffect(() => {
     if (intervalHours <= 0) return;
 
@@ -73,31 +82,92 @@ export default function TaskReminderControl({
       const now = new Date();
       if (!isWithinWorkHours(now)) return;
 
-      // Filter task hari ini yang belum selesai
       const pendingToday = tasks.filter(
         (t) => t.tanggal === todayStr && !t.selesai
       );
       if (pendingToday.length === 0) return;
 
-      const lastTs = Number(localStorage.getItem(LAST_NOTIFIED_KEY) || "0");
-      const elapsedMs = now.getTime() - lastTs;
-      const intervalMs = intervalHours * 60 * 60 * 1000;
+      const nowMinutes = now.getHours() * 60 + now.getMinutes();
 
-      if (elapsedMs >= intervalMs) {
-        const sampleTitles = pendingToday
-          .slice(0, 2)
-          .map((t) => (t.jam ? `[${t.jam}] ${t.judul}` : t.judul))
-          .join(", ");
-        const extra =
-          pendingToday.length > 2
-            ? ` (+${pendingToday.length - 2} lainnya)`
-            : "";
-
-        triggerNotification(
-          `📅 Pengingat Task Hari Ini (${pendingToday.length} aktif)`,
-          `${sampleTitles}${extra}`
+      // 1. CEK TASK YANG MEMILIKI JAM SPESIFIK (Pengingat 15 menit sebelum & tepat waktu)
+      const timedTasks = pendingToday.filter((t) => Boolean(t.jam && t.jam.trim()));
+      let notifiedIds: string[] = [];
+      try {
+        notifiedIds = JSON.parse(
+          localStorage.getItem(NOTIFIED_TIMED_IDS_KEY) || "[]"
         );
-        localStorage.setItem(LAST_NOTIFIED_KEY, String(now.getTime()));
+      } catch {
+        notifiedIds = [];
+      }
+
+      let updatedIds = false;
+      for (const task of timedTasks) {
+        const taskMinutes = parseTimeToMinutes(task.jam || "");
+        if (taskMinutes === null) continue;
+
+        const diff = taskMinutes - nowMinutes; // positif = sebelum jadwal, 0 = pas jadwal
+
+        // Pengingat 15 menit sebelum jadwal (rentang 1..15 menit menjelang jam task)
+        const preKey = `${todayStr}_${task.id}_pre15`;
+        if (diff > 0 && diff <= 15 && !notifiedIds.includes(preKey)) {
+          triggerNotification(
+            `⏰ ${diff} Menit Lagi (${task.jam})`,
+            `${task.judul}${task.catatan ? ` — ${task.catatan}` : ""}`
+          );
+          notifiedIds.push(preKey);
+          updatedIds = true;
+        }
+
+        // Pengingat tepat saat jam task tiba (toleransi 0 s/d 2 menit lewat)
+        const exactKey = `${todayStr}_${task.id}_exact`;
+        if (diff <= 0 && diff >= -2 && !notifiedIds.includes(exactKey)) {
+          triggerNotification(
+            `🔔 Waktunya Agenda (${task.jam})`,
+            `${task.judul}${task.catatan ? ` — ${task.catatan}` : ""}`
+          );
+          notifiedIds.push(exactKey);
+          updatedIds = true;
+        }
+      }
+
+      if (updatedIds) {
+        // Simpan maksimal 100 riwayat ID terbaru agar localStorage tetap ringan
+        localStorage.setItem(
+          NOTIFIED_TIMED_IDS_KEY,
+          JSON.stringify(notifiedIds.slice(-100))
+        );
+      }
+
+      // 2. CEK TASK TANPA JAM SPESIFIK (Pengingat berkala tiap X jam sesuai pilihan)
+      const untimedTasks = pendingToday.filter(
+        (t) => !t.jam || !t.jam.trim()
+      );
+      if (untimedTasks.length > 0) {
+        const lastTs = Number(
+          localStorage.getItem(LAST_UNTIMED_NOTIFIED_KEY) || "0"
+        );
+        const elapsedMs = now.getTime() - lastTs;
+        const intervalMs = intervalHours * 60 * 60 * 1000;
+
+        if (elapsedMs >= intervalMs) {
+          const sampleTitles = untimedTasks
+            .slice(0, 2)
+            .map((t) => t.judul)
+            .join(", ");
+          const extra =
+            untimedTasks.length > 2
+              ? ` (+${untimedTasks.length - 2} lainnya)`
+              : "";
+
+          triggerNotification(
+            `📋 Pengingat Task Harian (${untimedTasks.length} aktif)`,
+            `${sampleTitles}${extra}`
+          );
+          localStorage.setItem(
+            LAST_UNTIMED_NOTIFIED_KEY,
+            String(now.getTime())
+          );
+        }
       }
     };
 
@@ -108,10 +178,9 @@ export default function TaskReminderControl({
 
   return (
     <>
-      {/* Kontrol Dropdown Interval Notifikasi */}
       <div
         className="inline-flex items-center gap-1.5 bg-white border border-slate-200 px-3 py-1.5 rounded-2xl text-xs shadow-2xs"
-        title="Notifikasi aktif pada jam kerja (07:30 - 17:00) selama tab terbuka"
+        title="Jam kerja 07:30-17:00 • Task berjam diingatkan 15 menit sebelum & tepat waktu; task tanpa jam diingatkan berkala"
       >
         <span>🔔</span>
         <select
@@ -134,7 +203,6 @@ export default function TaskReminderControl({
         )}
       </div>
 
-      {/* Banner Pengingat di Layar (Cadangan jika notifikasi OS diblokir) */}
       {inAppAlert && (
         <div className="fixed bottom-4 right-4 z-50 max-w-sm bg-slate-900 text-white p-4 rounded-2xl shadow-xl border border-slate-700 flex items-start justify-between gap-3 text-xs">
           <p className="leading-relaxed">{inAppAlert}</p>
