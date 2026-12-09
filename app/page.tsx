@@ -32,7 +32,7 @@ const DRIVE_USER_KEY = "kalender_drive_user_v1";
 const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
 
 export default function KalenderKuPage() {
-  // State Tanggal (diinisialisasi di useEffect agar bebas peringatan SSR/Turbopack)
+  // State Tanggal
   const [todayStr, setTodayStr] = useState<string>("2026-12-08");
   const [selectedDate, setSelectedDate] = useState<string>("2026-12-08");
   const [currentMonth, setCurrentMonth] = useState<number>(11);
@@ -45,14 +45,36 @@ export default function KalenderKuPage() {
   const [includePrintTasks, setIncludePrintTasks] = useState<boolean>(true);
   const [isLoaded, setIsLoaded] = useState<boolean>(false);
 
-  // State Google Drive Auto-Sync
+  // State Google Drive Two-Way Sync
   const [driveToken, setDriveToken] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "synced" | "error">("idle");
   const [lastSyncTime, setLastSyncTime] = useState<string>("");
   const isInitialDriveLoad = useRef<boolean>(false);
 
-const syncTasksWithAutoRefresh = async (
-    tasksToSave: TaskItem[],
+  // Helper 1: Gabungkan task lokal & Drive berdasarkan timestamp updatedAt terbaru
+  const mergeTasksByTimestamp = (
+    localList: TaskItem[],
+    remoteList: TaskItem[]
+  ): TaskItem[] => {
+    const mergedMap = new Map<string, TaskItem>();
+
+    [...localList, ...remoteList].forEach((item) => {
+      const existing = mergedMap.get(item.id);
+      if (!existing || (item.updatedAt || 0) >= (existing.updatedAt || 0)) {
+        mergedMap.set(item.id, item);
+      }
+    });
+
+    // Hapus permanen penanda hapus yang usianya > 30 hari agar JSON tetap ringan
+    const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    return Array.from(mergedMap.values()).filter(
+      (t) => !(t.deleted && (t.updatedAt || 0) < thirtyDaysAgo)
+    );
+  };
+
+  // Helper 2: SELALU tarik data dari Drive dulu, gabungkan berdasarkan updatedAt, baru simpan
+  const syncTasksTwoWay = async (
+    localTasksToSync: TaskItem[],
     allowPopup = false
   ) => {
     setSyncStatus("syncing");
@@ -70,8 +92,29 @@ const syncTasksWithAutoRefresh = async (
       }
     }
 
+    const executeTwoWay = async (tokenToUse: string) => {
+      // 1. Pull: Ambil data terbaru yang ada di Google Drive
+      const remoteTasks = await loadTasksFromDrive(tokenToUse);
+
+      // 2. Merge: Bandingkan satu per satu berdasarkan updatedAt
+      const mergedTasks =
+        remoteTasks && remoteTasks.length > 0
+          ? mergeTasksByTimestamp(localTasksToSync, remoteTasks)
+          : localTasksToSync;
+
+      // 3. Perbarui state lokal jika ada perubahan dari Drive
+      if (JSON.stringify(mergedTasks) !== JSON.stringify(localTasksToSync)) {
+        isInitialDriveLoad.current = true;
+        setTasks(mergedTasks);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(mergedTasks));
+      }
+
+      // 4. Push: Simpan hasil gabungan terbaru ke Google Drive
+      await saveTasksToDrive(tokenToUse, mergedTasks);
+    };
+
     try {
-      await saveTasksToDrive(activeToken, tasksToSave);
+      await executeTwoWay(activeToken);
     } catch (err: any) {
       if (err?.message === "UNAUTHORIZED" && allowPopup) {
         const refreshed = await requestGoogleDriveToken(
@@ -79,7 +122,7 @@ const syncTasksWithAutoRefresh = async (
           driveAccount?.email
         );
         setDriveToken(refreshed);
-        await saveTasksToDrive(refreshed, tasksToSave);
+        await executeTwoWay(refreshed);
       } else {
         throw err;
       }
@@ -121,7 +164,7 @@ const syncTasksWithAutoRefresh = async (
     fetchIndonesianHolidays(currentYear).then((list) => setHolidays(list));
   }, [currentYear]);
 
-  // 3. Simpan otomatis ke localStorage & Google Drive (jika terhubung) setiap ada perubahan task
+  // 3. Simpan otomatis ke localStorage & Two-Way Sync ke Google Drive setiap ada perubahan
   useEffect(() => {
     if (!isLoaded) return;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
@@ -134,7 +177,7 @@ const syncTasksWithAutoRefresh = async (
 
     const timer = setTimeout(async () => {
       try {
-        await syncTasksWithAutoRefresh(tasks);
+        await syncTasksTwoWay(tasks, false);
       } catch {
         setSyncStatus("error");
       }
@@ -142,8 +185,6 @@ const syncTasksWithAutoRefresh = async (
 
     return () => clearTimeout(timer);
   }, [tasks, isLoaded, driveToken]);
-
-
 
   // Handler Koneksi Google Drive
   const handleConnectDrive = async () => {
@@ -165,19 +206,12 @@ const syncTasksWithAutoRefresh = async (
         localStorage.setItem(DRIVE_USER_KEY, JSON.stringify(userInfo));
       }
 
-      // Cek apakah sudah ada data di Google Drive
       const remoteTasks = await loadTasksFromDrive(token);
       if (remoteTasks && remoteTasks.length > 0) {
-        const mergedMap = new Map<string, TaskItem>();
-        [...tasks, ...remoteTasks].forEach((item) => {
-          const existing = mergedMap.get(item.id);
-          if (!existing || item.updatedAt >= existing.updatedAt) {
-            mergedMap.set(item.id, item);
-          }
-        });
-        const mergedList = Array.from(mergedMap.values());
+        const mergedList = mergeTasksByTimestamp(tasks, remoteTasks);
         isInitialDriveLoad.current = true;
         setTasks(mergedList);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(mergedList));
         await saveTasksToDrive(token, mergedList);
       } else if (tasks.length > 0) {
         await saveTasksToDrive(token, tasks);
@@ -197,15 +231,18 @@ const syncTasksWithAutoRefresh = async (
 
   const handleManualSync = async () => {
     try {
-      await syncTasksWithAutoRefresh(tasks, true);
+      await syncTasksTwoWay(tasks, true);
     } catch {
       setSyncStatus("error");
     }
   };
 
+  // Filter task aktif (yang belum ditandai deleted) untuk tampilan UI
+  const visibleTasks = tasks.filter((t) => !t.deleted);
+
   // Handler CRUD Task (Cegah duplikat di tanggal & judul yang sama)
   const handleAddTask = (newTask: Omit<TaskItem, "id" | "selesai" | "updatedAt">) => {
-    const isDuplicate = tasks.some(
+    const isDuplicate = visibleTasks.some(
       (t) =>
         t.tanggal === newTask.tanggal &&
         t.judul.trim().toLowerCase() === newTask.judul.trim().toLowerCase() &&
@@ -235,10 +272,14 @@ const syncTasksWithAutoRefresh = async (
   };
 
   const handleDeleteTask = (id: string) => {
-    setTasks((prev) => prev.filter((t) => t.id !== id));
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === id ? { ...t, deleted: true, updatedAt: Date.now() } : t
+      )
+    );
   };
 
-  // Handler Import Excel (Filter otomatis task yang sudah ada / duplikat di file Excel)
+  // Handler Import Excel (Filter otomatis task yang sudah ada / duplikat)
   const handleImportExcel = async (file: File) => {
     try {
       const imported = await parseTasksFromExcel(file);
@@ -253,7 +294,7 @@ const syncTasksWithAutoRefresh = async (
       let skippedCount = 0;
 
       const existingKeys = new Set(
-        tasks.map(
+        visibleTasks.map(
           (t) => `${t.tanggal}|${t.judul.trim().toLowerCase()}|${(t.jam || "").trim()}`
         )
       );
@@ -329,7 +370,12 @@ const syncTasksWithAutoRefresh = async (
     const validToken = getValidGoogleDriveToken();
     if (validToken) {
       setDriveToken(validToken);
-      setSyncStatus("synced");
+      const currentLocal: TaskItem[] = JSON.parse(
+        localStorage.getItem(STORAGE_KEY) || "[]"
+      );
+      syncTasksTwoWay(currentLocal, false).catch(() => {
+        setSyncStatus("error");
+      });
     } else if (localStorage.getItem(DRIVE_TOKEN_KEY)) {
       setDriveToken(localStorage.getItem(DRIVE_TOKEN_KEY));
       setSyncStatus("error");
@@ -368,7 +414,7 @@ const syncTasksWithAutoRefresh = async (
   });
 
   const monthlyHolidays = holidays.filter((h) => h.date.startsWith(monthPrefix));
-  const monthlyTasks = tasks.filter((t) => t.tanggal.startsWith(monthPrefix));
+  const monthlyTasks = visibleTasks.filter((t) => t.tanggal.startsWith(monthPrefix));
 
   return (
     <>
@@ -398,7 +444,7 @@ const syncTasksWithAutoRefresh = async (
                 </div>
               </div>
 
-              <TaskReminderControl tasks={tasks} todayStr={todayStr} />
+              <TaskReminderControl tasks={visibleTasks} todayStr={todayStr} />
               <DriveSyncBar
                 isConnected={Boolean(driveToken)}
                 syncStatus={syncStatus}
@@ -427,7 +473,7 @@ const syncTasksWithAutoRefresh = async (
                 currentYear={currentYear}
                 selectedDate={selectedDate}
                 todayStr={todayStr}
-                tasks={tasks}
+                tasks={visibleTasks}
                 holidays={holidays}
                 onSelectDate={setSelectedDate}
                 onPrevMonth={handlePrevMonth}
@@ -445,7 +491,7 @@ const syncTasksWithAutoRefresh = async (
             <div className="lg:col-span-5">
               <TaskPanel
                 selectedDate={selectedDate}
-                tasks={tasks}
+                tasks={visibleTasks}
                 holidays={holidays}
                 onAddTask={handleAddTask}
                 onToggleTask={handleToggleTask}
@@ -453,7 +499,7 @@ const syncTasksWithAutoRefresh = async (
                 onImportExcel={handleImportExcel}
                 onDownloadTemplate={downloadTaskTemplate}
                 onExportExcel={(startDate, endDate) =>
-                  exportTasksToExcel(tasks, startDate, endDate)
+                  exportTasksToExcel(visibleTasks, startDate, endDate)
                 }
               />
             </div>
@@ -474,7 +520,7 @@ const syncTasksWithAutoRefresh = async (
         </footer>
       </div>
 
-      {/* TAMPILAN KHUSUS KERTAS PRINT (muncul otomatis saat window.print() dipanggil) */}
+      {/* TAMPILAN KHUSUS KERTAS PRINT */}
       <PrintCalendarView
         monthLabel={monthLabel}
         daysInMonth={daysInMonth}

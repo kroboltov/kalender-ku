@@ -1,12 +1,13 @@
 export interface TaskItem {
   id: string;
-  tanggal: string; // Format YYYY-MM-DD
-  jam?: string;    // Opsional, format HH:mm
+  tanggal: string; // YYYY-MM-DD
+  jam?: string; // HH:MM
   judul: string;
-  kategori: "Kerja" | "Pribadi" | "Penting" | "Lainnya" | string;
+  kategori: string;
   catatan?: string;
   selesai: boolean;
   updatedAt: number;
+  deleted?: boolean; // Penanda hapus untuk two-way sync
 }
 
 export interface HolidayItem {
